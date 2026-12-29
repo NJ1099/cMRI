@@ -2,9 +2,37 @@
 
 **Codebase MRI. 코드베이스를 정밀 촬영하듯 속까지 들여다봅니다.**
 
-작업 기록과 코드 전체를 점검하는 Claude Code 플러그인입니다. 느려진 원인, 반복된 실패, 쓰레기 코드, 새는 비용을 찾아 효과와 위험도 순으로 보고합니다.
+AI와 함께 개발하다 보면 빌드는 점점 느려지고, 같은 실수가 되풀이되고, 아무도 안 쓰는 코드가 쌓입니다. cMRI는 Claude Code의 **작업 기록**과 **코드 전체**를 함께 읽어 원인을 찾고, 무엇부터 고칠지 효과와 위험도 순으로 알려주는 플러그인입니다.
 
-*A Claude Code plugin that audits your session history and codebase: resource bottlenecks, slow tool calls, recurring failures (as runnable evals), AI slop, and cost. Instructions are in Korean; reports follow your language.*
+*cMRI is a Claude Code plugin that audits your session history and your whole codebase: resource bottlenecks, slow tool calls, recurring failures (as runnable evals), AI slop, and cost. Findings are ranked by impact and risk. Instructions are in Korean; reports follow your language.*
+
+## 무엇을 찾아주나
+
+|촬영 부위|이런 질문에 답합니다|
+|---|---|
+|**자원** `resources`|왜 메모리가 부족했나? 어떤 작업이 컴퓨터를 붙잡고 있나?|
+|**속도** `latency`|Claude가 무엇을 기다리느라 시간을 썼나? 10배 빨라질 곳은?|
+|**반복 실패** `failure-evals`|왜 같은 실수를 또 하나? 지침을 고치면 정말 나아지나?|
+|**SLOP** `slop`|실패할 수 없는 테스트, 빈 래퍼, 중복 로직이 어디에 몇 줄 있나?|
+|**비용** `cost`|돈이 새거나 사용자가 기다리는 코드는 어디인가?|
+
+## 어떻게 다른가
+
+- **기록에서 출발합니다.** 코드만 보고 짐작하지 않고, 실제로 오래 걸리고 실패한 순간을 작업 기록에서 집계합니다.
+- **빠뜨린 파일을 잡아냅니다.** `slop`은 모든 소스와 테스트 파일을 나눠 맡기고, 읽지 않았거나 덜 읽었다고 기록된 파일이 있으면 합산을 멈춥니다.
+- **반대편이 검증합니다.** 한 에이전트가 문제를 찾으면 다른 에이전트가 "그 코드는 필요하다", "그 아이디어는 틀렸다"를 입증하려고 시도합니다. 이 검증을 통과한 것만 제안합니다.
+- **같은 줄을 두 번 세지 않습니다.** 여러 문제가 겹쳐도 없앨 수 있는 줄은 한 번만 셉니다.
+- **공통 설정과 프로젝트별 작업을 나눕니다.** 한 번 설정하면 다른 프로젝트에도 도움이 되는 것과 각각 해야 하는 것을 따로 정리합니다.
+
+## 결과 예시
+
+형식을 보여 주는 예시이며 수치는 가상입니다.
+
+|순위|개선|지금|예상 효과|효과|위험도|적용 범위|
+|--:|---|---|---|---|---|---|
+|1|전체 테스트 대신 관련 테스트만 실행|회당 94초|회당 약 8초|높음|낮음|프로젝트별|
+|2|자주 쓰는 읽기 명령을 허용 목록에 추가|승인 대기 추정 40분|대부분 제거|높음|낮음|공통|
+|3|목록 화면의 반복 DB 조회 합치기|쿼리 51회|쿼리 2회|높음|중간|프로젝트별|
 
 ## 설치
 

@@ -1,8 +1,8 @@
 {
   "name": "cmri",
   "displayName": "cMRI",
-  "version": "0.2.0",
-  "description": "작업 기록과 코드 전체를 점검: 자원 병목, 느린 도구 호출, 반복 실패 평가 세트, SLOP 코드, 비용과 성능",
+  "version": "0.2.1",
+  "description": "Codebase MRI: 작업 기록과 코드 전체를 읽어 자원 병목, 느린 도구 호출, 반복 실패, SLOP 코드, 새는 비용을 찾고 효과·위험도 순으로 알려줍니다",
   "author": { "name": "NJ1099", "url": "https://github.com/NJ1099" },
   "homepage": "https://github.com/NJ1099/cmri",
   "repository": "https://github.com/NJ1099/cmri",
