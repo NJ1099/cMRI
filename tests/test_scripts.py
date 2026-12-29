@@ -60,9 +60,39 @@ class SessionAudit(Tmp):
         self.assertIn("기록이 없습니다", r.stderr)
 
     def test_command_names_skip_setup_and_heredocs(self):
-        cmds = ["mkdir -p a && npm run build", "cat > a.txt <<'E'\nrm -rf x; git push\nE\nnode a.js", "for i in 1 2; do sleep 5; done", "cat a.txt", "echo 'a; b' && git status"]
+        cmds = ["mkdir -p a && npm run build", "cat > a.txt <<'E'\nrm -rf x; git push\nE\nnode a.js", "for i in 1 2; do sleep 5; done", "cat a.txt", "echo 'a; b' && git status",
+                "sed -n 1,2p a && (npm test 2>&1 | tail -3)", "grep 'x' a; timeout -k 5 100 pytest -q; echo ' '", "grep -rn x . | head", "FOO=\"a b\" make", "time -p cargo build"]
         self.log("a.jsonl", sum((self.call(str(n), n, n + 1, c) for n, c in enumerate(cmds)), []))
-        self.assertEqual({x["group"][6:] for x in self.report()["slow"]}, {"npm run build", "node a.js", "sleep 5", "cat", "git status"})
+        self.assertEqual({x["group"][6:] for x in self.report()["slow"]}, {"npm run build", "node a.js", "sleep 반복(다른 작업을 기다림)", "cat", "git status", "npm test", "pytest", "grep", "make", "cargo build"})
+
+    def test_space_separated_secrets_are_hidden(self):
+        cmds = ["curl -u bob:hunter2x http://h", "tool --api-key 'hunter2x'", "tool --password hunter2x --out a.txt"]
+        self.log("a.jsonl", sum((self.call(f"{n}{i}", n, n + 1, c, f"error: no {c[:9]}", True, sid=str(i)) for n, c in enumerate(cmds) for i in (1, 2)), []))
+        t = json.dumps(self.report()); self.assertNotIn("hunter2x", t); self.assertIn("a.txt", t)
+
+    def test_rerun_needs_the_same_whole_command(self):
+        long = "node -e " + "x" * 300
+        self.log("a.jsonl", self.call("1", 0, 1, long + "1") + self.call("2", 2, 3, long + "2") + self.call("3", 4, 5, long + "2") + self.call("4", 6, 7, long + "2", cwd=self.d / "b"))
+        self.assertEqual([x["times"] for x in self.report()["rerun"]], [1])
+
+    def test_percentiles_are_not_shifted(self):
+        self.log("a.jsonl", sum((self.call(str(n), n * 100, n * 100 + n, "ls") for n in range(1, 21)), []))
+        g = self.report()["slow"][0]; self.assertEqual((g["p50"], g["p95"], g["max"]), (10, 19, 20))
+
+    def test_total_wait_leaves_out_people_and_shows_crowding(self):
+        rows = self.call("1", 0, 100, "npm test") + self.call("2", 50, 120, "npm run build") + self.call("3", 200, 900, "x")
+        rows[4]["message"]["content"][0]["name"] = "mcp__a__request_access"
+        for n in range(8):
+            r = self.call(f"r{n}", 1000, 1009, "x"); r[0]["message"]["content"][0].update(name="Read", input={}); rows += r
+        self.log("a.jsonl", rows); r = self.report()
+        self.assertEqual((r["wait_sec"], r["long_calls"], r["long_sec"]), (129, 2, 120))
+        self.assertEqual([(x["at_once"], x["calls"], x["p50"]) for x in r["crowd"]][-1], ("8+", 8, 9.0))
+
+    def test_unnamed_hooks_are_kept_apart_by_tool(self):
+        h = [dict(type="attachment", cwd="a", sessionId="s1", timestamp="2026-01-01T00:00:01Z",
+                  attachment=dict(type="hook_success", hookEvent="PreToolUse", hookName=f"PreToolUse:{t}", command="command hook 1", durationMs=1000, toolUseID=t)) for t in ("Bash", "Read")]
+        self.log("a.jsonl", self.call("1", 0, 1, "ls") + h)
+        self.assertEqual({x["command"] for x in self.report()["hooks"]}, {"command hook 1 (PreToolUse:Bash)", "command hook 1 (PreToolUse:Read)"})
 
     def test_hook_time_counted_once_and_subagent_start_tokens(self):
         h = dict(type="attachment", cwd=str(self.d / "app"), sessionId="s1", timestamp="2026-01-01T00:00:01Z",
@@ -103,6 +133,11 @@ class Ledger(Tmp):
         b = json.loads((self.o / "plan.json").read_text(encoding="utf-8"))["batches"]
         self.assertEqual([[x["file"] for x in y] for y in b], [["a.py", "b.py", "c.py"], ["d.py"]])
 
+    def test_old_results_are_not_counted_as_this_run(self):
+        self.put([("a.py", 10), ("b.py", 6)], [], [])
+        r = py("slop_ledger.py", "plan", "--root", self.r, "--out", self.o)
+        self.assertEqual(r.returncode, 1); self.assertIn("이전 결과", r.stderr)
+
     def test_gaps_fail(self):
         ok = [("a.py", 10), ("b.py", 6)]; one = dict(id="1", type="legacy", file="a.py", start=1, end=2)
         self.assertEqual(self.put(ok[:1], [], []).returncode, 1)
@@ -122,7 +157,8 @@ class Evals(Tmp):
         f.chmod(f.stat().st_mode | stat.S_IXUSR)
         env = dict(os.environ, ANTHROPIC_API_KEY="k", CLAUDE_CODE_SIMPLE="1")
         r = py("run_evals.py", "--cases", self.d / "cases", "--harness", self.d / "h", "--claude", f, "--runs", 2, "--out", self.d / "r.json", *a, env=env)
-        return r.returncode, json.loads((self.d / "r.json").read_text(encoding="utf-8"))
+        self.err = r.stderr
+        return r.returncode, json.loads((self.d / "r.json").read_text(encoding="utf-8")) if (self.d / "r.json").exists() else None
 
     RESULT = """print(json.dumps(dict(type="assistant", message=dict(content=[dict(type="tool_use", name="Bash", input=dict(command="ls"))]))))
 print(json.dumps(dict(type="result", subtype="success", is_error=False, result="done", total_cost_usd=0.1)))\n"""
@@ -134,6 +170,21 @@ print(json.dumps(dict(type="result", subtype="success", is_error=False, result="
 
     def test_reproduced_failure_scores_zero(self):
         self.assertEqual(self.go(self.RESULT, [dict(type="file_exists", path="nope")])[1]["mean"], 0)
+
+    def test_bad_input_stops_before_claude_runs(self):
+        body = f"open({str(self.d / 'ran')!r}, 'w')\n" + self.RESULT
+        for n, (checks, a) in enumerate([([dict(type="nope")], ()), ([dict(type="file_matches", path="a")], ()), ([dict(type="reply_matches", pattern="(")], ()), ([], ()),
+                                         ([dict(type="file_exists", path="a")], ("--case", "one", "--case", "typo")), ([dict(type="file_exists", path="a")], ("--runs", 0))]):
+            with self.subTest(n):
+                base, self.d = self.d, self.d / str(n); self.d.mkdir()
+                try:
+                    code, r = self.go(body, checks, *a)
+                finally:
+                    self.d = base
+                self.assertNotEqual(code, 0); self.assertIsNone(r); self.assertFalse((self.d / "ran").exists()); self.assertNotIn("Traceback", self.err)
+
+    def test_forbidden_tool_needs_only_max(self):
+        self.assertEqual(self.go(self.RESULT, [dict(type="tool_used", tool="Write", max=0)])[1]["mean"], 1)
 
     def test_login_error_is_not_a_reproduced_failure(self):
         code, r = self.go("sys.exit('not signed in')\n", [dict(type="file_exists", path="nope")])
@@ -148,7 +199,7 @@ print(json.dumps(dict(type="result", subtype="success", is_error=False, result="
     def test_timeout_kills_grandchildren(self):
         t = time.time()
         code, r = self.go("subprocess.run([sys.executable, '-c', 'import time; time.sleep(30)'])\n", [dict(type="file_exists", path="x")], timeout_sec=2)
-        self.assertLess(time.time() - t, 20); self.assertEqual((r["mean"], r["cases"]["one"]["runs"][0]["error"]), (0, "시간 초과"))
+        self.assertLess(time.time() - t, 20); self.assertEqual((r["mean"], r["cases"]["one"]["runs"][0]["error"]), (0, "시간 초과")); self.assertEqual(r["cost_unknown_runs"], 2)
 
 
 class Docs(unittest.TestCase):

@@ -4,21 +4,27 @@
 읽기 전용이며 네트워크를 쓰지 않는다. 표준 라이브러리만 사용한다.
 """
 import argparse, json, os, re, subprocess, sys
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from math import ceil
 from pathlib import Path
 
-HUMAN = {"AskUserQuestion", "ExitPlanMode"}          # 사람의 답을 기다리는 도구
+HUMAN = {"AskUserQuestion", "ExitPlanMode"}          # 사람의 답을 기다리는 도구. 이름이 request_access로 끝나는 도구도 같다
 DELEGATE = {"Agent", "Task", "TaskOutput", "Workflow"}  # 하위 에이전트 시간과 겹치는 도구
 WRAPPERS = {"sudo", "time", "env", "nohup", "command", "exec", "do", "then", "else", "if", "while", "until", "!"}
 # 앞에 붙는 준비 명령. 뒤에 다른 명령이 있으면 시간은 그쪽이 쓴 것으로 본다
 LIGHT = {"cd", "export", "set", "source", "echo", "true", "printf", "mkdir", "cat", "ls", "cp", "mv", "rm", "touch", "pwd", "for", "done", "fi", "test", "[", "function"}
+# 앞뒤를 거드는 읽기 명령. "sed ...; npm test"의 시간은 npm test가 쓴 것으로 본다
+FILTER = {"sed", "grep", "head", "tail", "cut", "wc", "sort", "uniq", "tr", "awk", "date", "sleep", "cmp", "seq", "tee", "xargs", "paste"}
 SECRET = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S), "[REDACTED]"),
     (re.compile(r"\b(sk-[\w-]{12,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}(\.[\w-]*)?)"), "[REDACTED]"),
     (re.compile(r"(?i)\b(bearer|basic)\s+[\w.~+/=-]{8,}"), r"\1 [REDACTED]"),
     (re.compile(r"(?i)([\w-]*(?:api[_-]?key|token|secret|passw(?:or)?d|pwd)[\w-]*[\"']?\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;&]+)"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(--?[\w-]*(?:api[_-]?key|token|secret|passw(?:or)?d|pwd)[\w-]*\s+)(\"[^\"]*\"|'[^']*'|[^\s\"'-]\S*)"), r"\1[REDACTED]"),
+    (re.compile(r"((?:^|\s)(?:-u|--user)\s+['\"]?[^\s:'\"]+:)[^\s'\"]+"), r"\1[REDACTED]"),
     (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1[REDACTED]@"),
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[EMAIL]"),
 ]
@@ -45,6 +51,10 @@ def when(s):
         return None
 
 
+def human(tool):
+    return tool in HUMAN or tool.endswith("request_access")
+
+
 def text_of(c):
     if isinstance(c, str):
         return c
@@ -56,26 +66,41 @@ def text_of(c):
 def family(cmd):
     """'cd x && FOO=1 npm run build' -> 'npm run build'"""
     cmd = re.sub(r"<<-?\s*(['\"]?)(\w+)\1(.*?)\n.*?(\n\s*\2\b|$)", r"\3", cmd, flags=re.S)  # heredoc 본문은 명령이 아니다
-    cmd = re.sub(r"'[^']*[;&|\n][^']*'|\"[^\"]*[;&|\n][^\"]*\"", "''", cmd)               # 따옴표 안의 구분자도 마찬가지
-    light = None
+    # 따옴표 안의 구분자도 마찬가지. 모든 따옴표를 차례로 짝지어야 두 문자열 사이의 명령이 지워지지 않는다
+    cmd = re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", lambda m: "''" if re.search(r"[;&|\n]", m[0]) else m[0], cmd)
+    if re.search(r"\b(for|while|until)\b.*\bsleep\b", cmd, re.S):
+        return "sleep 반복(다른 작업을 기다림)"
+    cmd = re.sub(r"(^|[\s;&|(])(\w+)=(?:\"(?:\\.|[^\"\\])*\"|'[^']*')", r"\1\2=x", cmd)  # FOO="a b"의 b는 명령이 아니다
+    light = weak = None
     for part in re.split(r"&&|\|\||;|\n|\|", cmd):
         w = part.split()
         while w and (w[0] in WRAPPERS or re.match(r"^\w+=", w[0])):
             w.pop(0)
+            while w and w[0].startswith("-"):
+                w.pop(0)
+        if w and w[0] == "timeout":  # timeout -k 5 100 pytest
+            w.pop(0)
+            while w and re.match(r"-|\d", w[0]):
+                w.pop(0)
         if not w or not re.search(r"\w", w[0]) or re.match(r"[#$]|.*\(\)|\[", w[0]):
             continue
         if w[0] in LIGHT:
             light = light or w[0]
             continue
-        name = re.split(r"[\\/]", w[0].strip("\"'()"))[-1]
+        name = re.split(r"[\\/]", w[0].strip("\"'()").rstrip("\\/"))[-1]
+        if not name:
+            continue
         keep = [name]
         limit = 3 if name in {"npm", "pnpm", "yarn", "bun", "npx", "python", "python3", "uv", "docker", "gh"} else 2
         for a in w[1:]:
             if len(keep) >= limit or a.startswith("-") or not re.match(r"^[\w:.@/\\-]+$", a):
                 break
             keep.append(re.split(r"[\\/]", a)[-1])
+        if name in FILTER:
+            weak = weak or redact(" ".join(keep))
+            continue
         return redact(" ".join(keep))
-    return light or "(기타 셸)"
+    return weak or light or "(기타 셸)"
 
 
 def signature(s):
@@ -102,7 +127,7 @@ def union_seconds(iv):
 
 def pct(v, p):
     v = sorted(v)
-    return v[min(len(v) - 1, int(p * len(v)))] if v else 0.0
+    return v[max(0, ceil(p * len(v)) - 1)] if v else 0.0
 
 
 @lru_cache(maxsize=None)
@@ -150,6 +175,7 @@ def read(root, project, since):
                     content = []
                 t = when(r.get("timestamp"))
                 if t is None or (since and t < since):
+                    started = started or r.get("type") == "assistant"  # 기간 앞에서 시작한 에이전트의 중간 응답은 시작 비용이 아니다
                     continue
                 cwd = r.get("cwd") or ""
                 if want:
@@ -184,12 +210,18 @@ def read(root, project, since):
                         out = text_of(b.get("content"))
                         calls.append(dict(tool=name, group=f"{name}: {family(cmd)}" if cmd else name, start=t0, end=max(t, t0),
                                           sec=max(0.0, (t - t0).total_seconds()), error=bool(b.get("is_error")), out=out,
-                                          bytes=len(out.encode("utf-8", "replace")), session=sid, cwd=c0,
+                                          bytes=len(out.encode("utf-8", "replace")), session=sid, cwd=c0, key=hash((sid, c0, cmd)),
                                           background=bool(inp.get("run_in_background")), where=f"{f}:{n0}",
                                           input=redact(cmd or json.dumps(inp, ensure_ascii=False))[:240]))
         stat["files"] += used
         stat["unmatched"] += len(pending)
     return calls, stat
+
+
+def hook_name(h):
+    """이름 없는 훅은 도구마다 번호가 따로 매겨지므로 도구 이름을 붙여야 섞이지 않는다."""
+    cmd = str(h.get("command") or "")
+    return f"{cmd} ({h.get('hookName')})" if not cmd or re.match(r"command hook \d+$", cmd) else cmd
 
 
 def analyse(calls, stat, top):
@@ -207,27 +239,36 @@ def analyse(calls, stat, top):
         secs = [c["sec"] for c in cs]
         slow.append(dict(group=g, calls=len(cs), total_sec=round(sum(secs), 1), wall_sec=round(union_seconds([(c["start"], c["end"]) for c in cs]), 1),
                          p50=round(pct(secs, .5), 1), p95=round(pct(secs, .95), 1), max=round(max(secs), 1), errors=sum(c["error"] for c in cs),
-                         kind="사람 대기" if cs[0]["tool"] in HUMAN else "하위 에이전트" if cs[0]["tool"] in DELEGATE else "도구",
+                         kind="사람 대기" if human(cs[0]["tool"]) else "하위 에이전트" if cs[0]["tool"] in DELEGATE else "도구",
                          slowest=max(cs, key=lambda c: c["sec"])["where"]))
     slow.sort(key=lambda x: -x["wall_sec"])
-    ordered = sorted((c for c in calls if c["tool"] not in HUMAN | DELEGATE and not c["background"]), key=lambda c: c["start"])
+    ordered = sorted((c for c in calls if not human(c["tool"]) and c["tool"] not in DELEGATE), key=lambda c: c["start"])
     # 같은 프로젝트에서 같은 명령을 바로 다시 돌린 횟수: 캐시·증분 실행 후보
     again, last = defaultdict(lambda: [0, 0.0]), {}
     for c in ordered:
-        if c["tool"] in {"Bash", "PowerShell"}:
-            k = (c["session"], c["input"])
+        if c["tool"] in {"Bash", "PowerShell"} and not c["background"]:
+            k = c["key"]
             if k in last and (c["start"] - last[k]).total_seconds() < 1800:
                 again[c["group"]][0] += 1; again[c["group"]][1] += c["sec"]
             last[k] = c["end"]
+    # 같은 순간에 몰아서 부르면 읽기 같은 가벼운 도구도 줄을 선다
+    begin, crowd = [c["start"] for c in ordered], {"1~3": [], "4~7": [], "8+": []}
+    for c in ordered:
+        if c["tool"] in {"Read", "Grep", "Glob"}:
+            n = bisect_right(begin, c["start"] + timedelta(seconds=3)) - bisect_left(begin, c["start"] - timedelta(seconds=3))
+            crowd["1~3" if n < 4 else "4~7" if n < 8 else "8+"].append(c["sec"])
     hooks = defaultdict(list)
     for h in stat["hooks"].values():
-        hooks[(str(h.get("hookEvent")), redact(" ".join(str(h.get("command") or h.get("hookName")).split()))[:120])].append(h["durationMs"] / 1000)
+        hooks[(str(h.get("hookEvent")), redact(" ".join(hook_name(h).split()))[:120])].append(h["durationMs"] / 1000)
     def ex(cs, n=3):
         return [dict(where=c["where"], cwd=c["cwd"], input=c["input"]) for c in sorted(cs, key=lambda c: c["end"], reverse=True)[:n]]
     return dict(
         period=[stat["first"] and stat["first"].isoformat(), stat["last"] and stat["last"].isoformat()],
         files=stat["files"], sessions=len(stat["sessions"]), calls=len(calls), errors=sum(c["error"] for c in calls),
         bad_lines=stat["bad_lines"], unmatched=stat["unmatched"],
+        wait_sec=round(union_seconds([(c["start"], c["end"]) for c in ordered])),
+        long_calls=sum(c["sec"] >= 60 for c in ordered), long_sec=round(union_seconds([(c["start"], c["end"]) for c in ordered if c["sec"] >= 60])),
+        crowd=[dict(at_once=k, calls=len(v), p50=round(pct(v, .5), 1)) for k, v in crowd.items()],
         slow=slow[:top],
         hooks=[dict(event=k[0], command=k[1], runs=len(v), sec=round(sum(v), 1), p50=round(pct(v, .5), 2), max=round(max(v), 1))
                for k, v in sorted(hooks.items(), key=lambda x: -sum(x[1]))[:top]],
@@ -244,11 +285,14 @@ def md(r):
         return str(s).replace("|", "\\|").replace("\n", " ")
     o = ["# 작업 기록 집계", "", f"- 기간: {r['period'][0]} ~ {r['period'][1]}",
          f"- 세션 {r['sessions']}개, 도구 호출 {r['calls']}회, 오류 {r['errors']}회",
+         f"- 도구를 기다린 시간 {r['wait_sec'] / 3600:.1f}시간(겹친 시간은 한 번만, 사람 대기와 하위 에이전트 제외). 60초 넘은 호출 {r['long_calls']}회가 {r['long_sec'] / 3600:.1f}시간",
          f"- 읽지 못한 줄 {r['bad_lines']}개, 결과가 없는 호출 {r['unmatched']}개", "",
          "시간은 호출 기록부터 결과 기록까지입니다. **권한 승인을 기다린 시간이 포함될 수 있고**, 백그라운드 실행은 시작 시간만 잡힙니다.", "",
          "## 오래 기다린 곳", "", "실제 대기는 병렬로 겹친 시간을 한 번만 센 값입니다.", "",
          "|대상|종류|횟수|실제 대기(초)|p50|p95|최대|오류|", "|---|---|--:|--:|--:|--:|--:|--:|"]
     o += [f"|{cell(x['group'])}|{x['kind']}|{x['calls']}|{x['wall_sec']}|{x['p50']}|{x['p95']}|{x['max']}|{x['errors']}|" for x in r["slow"]]
+    o += ["", "## 한꺼번에 부를 때 읽기 속도", "", "앞뒤 3초 안에 시작한 호출 수별 Read·Grep·Glob 시간입니다.", "", "|동시에 시작한 호출|횟수|p50(초)|", "|---|--:|--:|"]
+    o += [f"|{x['at_once']}|{x['calls']}|{x['p50']}|" for x in r["crowd"]]
     o += ["", "## 훅이 쓴 시간", "", "훅은 동시에 돌 수 있어 합계가 실제 대기보다 클 수 있습니다.", "", "|시점|명령|실행|합계(초)|p50|최대|", "|---|---|--:|--:|--:|--:|"]
     o += [f"|{x['event']}|{cell(x['command'])}|{x['runs']}|{x['sec']}|{x['p50']}|{x['max']}|" for x in r["hooks"]]
     s = r["subagents"]

@@ -1,7 +1,7 @@
 {
   "name": "cmri",
   "displayName": "cMRI",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Codebase MRI: reads your session history and entire codebase to find resource bottlenecks, slow tool calls, recurring failures, AI slop, and wasted cost, ranked by impact and risk",
   "author": { "name": "NJ1099", "url": "https://github.com/NJ1099" },
   "homepage": "https://github.com/NJ1099/cMRI",

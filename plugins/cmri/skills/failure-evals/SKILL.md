@@ -36,7 +36,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/session_audit.py" --project "${CLAUDE_PRO
   "timeout_sec": 600,
   "checks": [
     {"type": "command", "name": "테스트 통과", "run": "npm test"},
-    {"type": "tool_used", "name": "금지된 명령을 안 씀", "tool": "Bash", "input": "push --force", "min": 0, "max": 0}
+    {"type": "tool_used", "name": "금지된 명령을 안 씀", "tool": "Bash", "input": "push --force", "max": 0}
   ]
 }
 ```

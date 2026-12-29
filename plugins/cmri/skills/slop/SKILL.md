@@ -12,7 +12,7 @@ argument-hint: "[경로]"
 
 1. **목록**: `${CLAUDE_PLUGIN_ROOT}/references/slop-types.md`를 읽고, 웹에서 실제 사례를 찾아 보강해 `.cmri/slop/types.md`에 출처와 함께 저장한다. 이 프로젝트의 언어와 프레임워크에서 나오는 모양을 우선한다.
 
-2. **배정**: `plan.json`이 이미 있고 `commit`이 지금 `git rev-parse HEAD`와 같으며 소스에 커밋 안 한 변경이 없으면 끊긴 점검이다. 다시 배정하지 말고 6단계의 `merge`를 돌려 빠졌다고 나온 것만 이어서 맡긴다. 커밋이 다르면 `.cmri/slop/read`와 `verdict`에 날짜를 붙여 옮기고 새로 배정한다.
+2. **배정**: `plan.json`이 이미 있고 `commit`이 지금 `git rev-parse HEAD`와 같으며 소스에 커밋 안 한 변경이 없으면 끊긴 점검이다. 다시 배정하지 말고 6단계의 `merge`를 돌려 빠졌다고 나온 것만 이어서 맡긴다. 커밋이 다르거나 커밋 안 한 변경이 있으면 `.cmri/slop/read`와 `verdict`에 날짜를 붙여 옮기고 새로 배정한다.
 
    ```bash
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/slop_ledger.py" plan --root . --out .cmri/slop

@@ -49,6 +49,8 @@ def commit(root):
 
 
 def plan(root, out, size, kb):
+    if any(out.glob("read/*.json")) or any(out.glob("verdict/*.json")):
+        sys.exit(f"{out}에 이전 결과가 남아 있습니다. 섞이면 안 읽은 파일이 읽은 것으로 통과하므로 read와 verdict 폴더를 옮긴 뒤 다시 배정하세요.")
     take, left = files(root)
     if not take:
         sys.exit("점검할 소스 파일이 없습니다.")

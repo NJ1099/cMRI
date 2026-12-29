@@ -41,6 +41,22 @@ def sh(cmd, cwd, timeout=120):
         return False
 
 
+def problem(d):
+    """Claude를 돌리기 전에 케이스가 채점할 수 있는 모양인지 본다. 나중에 걸리면 이미 쓴 비용과 결과를 잃는다."""
+    need = dict(command=["run"], file_exists=["path"], file_matches=["path", "pattern"], reply_matches=["pattern"], tool_used=["tool"])
+    if not d.get("prompt") or not d.get("checks"):
+        return "prompt나 checks가 비어 있음"
+    for c in d["checks"]:
+        if c.get("type") not in need:
+            return f"모르는 검사: {c.get('type')}"
+        if any(k not in c for k in need[c["type"]]):
+            return f"{c['type']}에 {', '.join(need[c['type']])} 필요"
+        try:
+            re.compile(c.get("pattern", "")); re.compile(c.get("input", ""))
+        except re.error as e:
+            return f"잘못된 정규식: {e}"
+
+
 def check(c, ws, tools, reply):
     k = c["type"]
     if k == "command":
@@ -54,14 +70,11 @@ def check(c, ws, tools, reply):
         return bool(re.search(c["pattern"], reply, re.M)) != c.get("not", False)
     if k == "tool_used":
         n = sum(t["name"] == c["tool"] and bool(re.search(c.get("input", ""), json.dumps(t["input"], ensure_ascii=False))) for t in tools)
-        return c.get("min", 1) <= n <= c.get("max", 10**9)
-    raise ValueError(f"모르는 검사: {k}")
+        return c.get("min", 0 if "max" in c else 1) <= n <= c.get("max", 10**9)
 
 
 def run(case, harness, x):
     d = json.loads((case / "case.json").read_text(encoding="utf-8"))
-    if not d.get("checks"):
-        raise ValueError(f"{case.name}: checks가 비어 있음")
     ws = Path(tempfile.mkdtemp(prefix="cmri-eval-"))
     t0 = time.time()
     try:
@@ -81,7 +94,7 @@ def run(case, harness, x):
         try:
             p = proc(cmd, ws, d.get("timeout_sec", 600), input=d["prompt"], env=x.env)
         except subprocess.TimeoutExpired:
-            return dict(error="시간 초과", passed=False, checks=[], cost=0, sec=round(time.time() - t0, 1))
+            return dict(error="시간 초과", passed=False, checks=[], cost=0, cost_unknown=True, sec=round(time.time() - t0, 1))
         tools, result = [], None
         for line in p.stdout.splitlines():
             try:
@@ -121,10 +134,17 @@ def main():
     x.env = {k: v for k, v in os.environ.items() if not PARENT.match(k) and not (x.no_api_key and k == "ANTHROPIC_API_KEY")}
     if x.env.get("ANTHROPIC_API_KEY"):
         print("알림: ANTHROPIC_API_KEY가 있어 구독이 아니라 API 요금으로 청구될 수 있습니다. 구독으로 돌리려면 --no-api-key를 붙이세요.", flush=True)
+    if x.runs < 1:
+        sys.exit("--runs는 1 이상이어야 합니다.")
+    typo = [n for n in x.case or [] if not (x.cases / n / "case.json").is_file()]
+    if typo:
+        sys.exit(f"없는 케이스: {', '.join(typo)}")
     cases = []
     for c in sorted(p.parent for p in x.cases.glob("*/case.json")):
         d = json.loads((c / "case.json").read_text(encoding="utf-8"))
         if (not x.case or c.name in x.case) and (not x.split or d.get("split", "train") == x.split):
+            if problem(d):
+                sys.exit(f"{c.name}: {problem(d)}")
             cases.append(c)
     if not cases:
         sys.exit("실행할 케이스가 없습니다.")
@@ -137,9 +157,10 @@ def main():
         print(f"{c.name}: {res[c.name]['score']}" + "".join(f"\n  ! {r['error']}" for r in rs if r["error"]), flush=True)
     sc = [r["score"] for r in res.values() if r["score"] is not None]
     mean = round(sum(sc) / len(sc), 3) if sc else None
+    unknown = sum(bool(r.get("cost_unknown")) for v in res.values() for r in v["runs"])
     x.out.parent.mkdir(parents=True, exist_ok=True)
-    x.out.write_text(json.dumps(dict(mean=mean, cost_usd=round(cost, 4), broken_runs=broken, cases=res), ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"평균 {mean}, 실행 오류 {broken}회, 비용 추정 ${cost:.2f} -> {x.out}")
+    x.out.write_text(json.dumps(dict(mean=mean, cost_usd=round(cost, 4), cost_unknown_runs=unknown, broken_runs=broken, cases=res), ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"평균 {mean}, 실행 오류 {broken}회, 비용 추정 ${cost:.2f}{f" + 시간 초과 {unknown}회(비용 모름)" if unknown else ""} -> {x.out}")
     sys.exit(2 if broken else 0)
 
 
