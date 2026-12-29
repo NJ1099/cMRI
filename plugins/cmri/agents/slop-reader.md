@@ -1,6 +1,6 @@
 ---
 name: slop-reader
-description: slop 점검에서 배정받은 파일 묶음을 처음부터 끝까지 읽고 SLOP과 버그를 기록한다. codebase-checkup:slop 스킬이 호출한다.
+description: slop 점검에서 배정받은 파일 묶음을 처음부터 끝까지 읽고 SLOP과 버그를 기록한다. cmri:slop 스킬이 호출한다.
 tools: Read, Grep, Glob, Write
 ---
 

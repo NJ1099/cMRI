@@ -6,7 +6,7 @@ from pathlib import Path
 
 EXT = set(".py .js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte .astro .go .rs .java .kt .kts .swift .m .mm .c .h .cc .cpp .hpp .cs .rb .php .scala .dart .lua .r .jl .ex .exs .erl .clj .sh .bash .zsh .ps1 .bat .sql .css .scss .sass .less .html .htm .graphql .proto .tf .gradle .groovy .pl .zig .sol .ipynb".split())
 NAMES = {"Dockerfile", "Makefile", "Rakefile", "Gemfile", "Justfile", "Procfile"}
-SKIP = {"node_modules", ".git", "dist", "build", "out", "vendor", ".venv", "venv", "__pycache__", ".next", "target", "coverage", "Pods", ".checkup"}
+SKIP = {"node_modules", ".git", "dist", "build", "out", "vendor", ".venv", "venv", "__pycache__", ".next", "target", "coverage", "Pods", ".cmri"}
 VERDICTS = {"remove", "keep", "unsure"}
 
 
@@ -15,7 +15,7 @@ def files(root):
         raw = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"], capture_output=True, check=True).stdout
         names = sorted({n for n in raw.decode("utf-8", "surrogateescape").split("\0") if n})
         # git이 추적하는 파일은 이름이 build여도 소스일 수 있으므로 외부 코드 폴더만 뺀다
-        skip = {"node_modules", "vendor", "Pods", ".checkup"}
+        skip = {"node_modules", "vendor", "Pods", ".cmri"}
     except (OSError, subprocess.CalledProcessError):
         names, skip = [], SKIP
         for d, ds, fs in os.walk(root):
@@ -107,7 +107,7 @@ if __name__ == "__main__":
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("cmd", choices=["plan", "merge"])
     a.add_argument("--root", type=Path, default=Path("."))
-    a.add_argument("--out", type=Path, default=Path(".checkup/slop"))
+    a.add_argument("--out", type=Path, default=Path(".cmri/slop"))
     a.add_argument("--batch-lines", type=int, default=2500)
     x = a.parse_args()
     plan(x.root.resolve(), x.out, x.batch_lines) if x.cmd == "plan" else merge(x.out)

@@ -1,6 +1,6 @@
 ---
 name: improvement-worker
-description: 검증을 통과한 개선 하나를 별도 작업 트리에서 구현하고 작은 PR을 만들어 CI와 리뷰가 끝날 때까지 돌본다. codebase-checkup:cost 스킬이 호출한다.
+description: 검증을 통과한 개선 하나를 별도 작업 트리에서 구현하고 작은 PR을 만들어 CI와 리뷰가 끝날 때까지 돌본다. cmri:cost 스킬이 호출한다.
 isolation: worktree
 ---
 

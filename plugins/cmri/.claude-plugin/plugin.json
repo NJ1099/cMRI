@@ -1,11 +1,11 @@
 {
-  "name": "codebase-checkup",
-  "displayName": "Codebase Checkup",
-  "version": "0.1.0",
+  "name": "cmri",
+  "displayName": "cMRI",
+  "version": "0.2.0",
   "description": "작업 기록과 코드 전체를 점검: 자원 병목, 느린 도구 호출, 반복 실패 평가 세트, SLOP 코드, 비용과 성능",
   "author": { "name": "NJ1099", "url": "https://github.com/NJ1099" },
-  "homepage": "https://github.com/NJ1099/codebase-checkup",
-  "repository": "https://github.com/NJ1099/codebase-checkup",
+  "homepage": "https://github.com/NJ1099/cmri",
+  "repository": "https://github.com/NJ1099/cmri",
   "license": "MIT",
   "keywords": ["audit", "code-review", "performance", "evals", "slop", "cost"]
 }

@@ -10,10 +10,10 @@ argument-hint: "[경로] [--days N]"
 
 `${CLAUDE_PLUGIN_ROOT}/references/common.md`를 먼저 읽고 따른다. 보고만 하고 코드와 설정은 바꾸지 않는다.
 
-1. 기록을 집계한다(이미 오늘 만든 `.checkup/history`가 있으면 다시 쓴다).
+1. 기록을 집계한다(이미 오늘 만든 `.cmri/history`가 있으면 다시 쓴다).
 
    ```bash
-   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/session_audit.py" --project "${CLAUDE_PROJECT_DIR}" --out .checkup/history
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/session_audit.py" --project "${CLAUDE_PROJECT_DIR}" --out .cmri/history
    ```
 
 2. "실제 대기" 순으로 본다. 호출 시간의 합은 병렬 실행을 중복해서 세므로 총 대기로 쓰지 않는다. 사람 대기와 하위 에이전트는 따로 다룬다.
@@ -24,4 +24,4 @@ argument-hint: "[경로] [--days N]"
    - 매번 뜨는 프로세스를 상주 서버로
    - 안전한 읽기 명령을 권한 허용 목록에. 쓰기·배포·삭제 명령은 권하지 않는다
    - 큰 출력을 파일로 보내고 필요한 부분만 읽기
-5. 전체를 순위표로 `.checkup/latency.md`에 쓰고, 채팅에는 "무엇을 기다리는 데 총 얼마"와 상위 5개를 알린다.
+5. 전체를 순위표로 `.cmri/latency.md`에 쓰고, 채팅에는 "무엇을 기다리는 데 총 얼마"와 상위 5개를 알린다.

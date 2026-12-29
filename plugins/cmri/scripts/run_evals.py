@@ -43,7 +43,7 @@ def run(case, harness, x):
     d = json.loads((case / "case.json").read_text(encoding="utf-8"))
     if not d.get("checks"):
         raise ValueError(f"{case.name}: checks가 비어 있음")
-    ws = Path(tempfile.mkdtemp(prefix="checkup-eval-"))
+    ws = Path(tempfile.mkdtemp(prefix="cmri-eval-"))
     t0 = time.time()
     try:
         for h in HARNESS:

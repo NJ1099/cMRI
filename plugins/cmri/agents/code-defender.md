@@ -1,6 +1,6 @@
 ---
 name: code-defender
-description: SLOP으로 지목된 코드가 실제로 필요하다는 증거를 찾는 반대편 검토자. codebase-checkup:slop 스킬이 호출한다.
+description: SLOP으로 지목된 코드가 실제로 필요하다는 증거를 찾는 반대편 검토자. cmri:slop 스킬이 호출한다.
 tools: Read, Grep, Glob, Bash, Write
 ---
 

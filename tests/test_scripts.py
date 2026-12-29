@@ -1,7 +1,7 @@
 import json, os, stat, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
-S = Path(__file__).parents[1] / "plugins/codebase-checkup/scripts"
+S = Path(__file__).parents[1] / "plugins/cmri/scripts"
 
 
 def py(script, *a, **k):

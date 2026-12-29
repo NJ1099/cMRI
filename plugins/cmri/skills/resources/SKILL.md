@@ -13,7 +13,7 @@ argument-hint: "[경로] [--days N]"
 1. 기록을 집계한다. 전체 이력이 기본이다. 모든 프로젝트를 보려면 `--project`를 뺀다.
 
    ```bash
-   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/session_audit.py" --project "${CLAUDE_PROJECT_DIR}" --out .checkup/history
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/session_audit.py" --project "${CLAUDE_PROJECT_DIR}" --out .cmri/history
    ```
 
 2. `report.md`에서 자원 부족 신호, 대기가 긴 명령, 그대로 다시 실행한 명령을 고른다. `report.json`의 `where`가 가리키는 기록 앞뒤를 읽어 실제 원인을 확인한다. 기록에는 CPU·RAM 사용량이 없다. 느리다는 사실만으로 자원 부족이라고 단정하지 않는다.
@@ -24,4 +24,4 @@ argument-hint: "[경로] [--days N]"
    - 동시에 도는 에이전트·작업 트리·개발 서버 수, 끝난 백그라운드 작업
    - 무거운 의존성, 전체 파일을 메모리에 올리는 코드
    - CI나 원격으로 옮길 작업
-6. 찾은 개선을 **전부** 공통 규칙의 순위표로 `.checkup/resources.md`에 쓰고, 채팅에는 상위 5개와 파일 위치를 알린다.
+6. 찾은 개선을 **전부** 공통 규칙의 순위표로 `.cmri/resources.md`에 쓰고, 채팅에는 상위 5개와 파일 위치를 알린다.

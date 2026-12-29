@@ -21,7 +21,7 @@ disable-model-invocation: true
 
 한 단계가 막히면 이유를 적고 다음으로 넘어간다.
 
-`.checkup/REPORT.md`에 하나로 모은다.
+`.cmri/REPORT.md`에 하나로 모은다.
 
 1. 먼저 고칠 5가지
 2. 실제 버그
@@ -30,4 +30,4 @@ disable-model-invocation: true
 5. 프로젝트마다 해야 하는 일. 여러 개면 프로젝트별 표
 6. 못 본 것과 확인이 필요한 질문
 
-끝나면 다음에 쓸 명령을 알린다: 실패 재현과 개선은 `/codebase-checkup:failure-evals`, 개선 PR은 `/codebase-checkup:cost`.
+끝나면 다음에 쓸 명령을 알린다: 실패 재현과 개선은 `/cmri:failure-evals`, 개선 PR은 `/cmri:cost`.

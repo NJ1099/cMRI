@@ -1,4 +1,6 @@
-# Codebase Checkup
+# cMRI
+
+**Codebase MRI. 코드베이스를 정밀 촬영하듯 속까지 들여다봅니다.**
 
 작업 기록과 코드 전체를 점검하는 Claude Code 플러그인입니다. 느려진 원인, 반복된 실패, 쓰레기 코드, 새는 비용을 찾아 효과와 위험도 순으로 보고합니다.
 
@@ -9,11 +11,11 @@
 터미널에서:
 
 ```bash
-claude plugin marketplace add NJ1099/codebase-checkup
-claude plugin install codebase-checkup@nj1099-tools
+claude plugin marketplace add NJ1099/cmri
+claude plugin install cmri@nj1099-tools
 ```
 
-Claude Code 안에서는 `/plugin marketplace add NJ1099/codebase-checkup` 다음 `/plugin install codebase-checkup@nj1099-tools`를 실행합니다. Python 3.9 이상과 Git이 필요합니다.
+Claude Code 안에서는 `/plugin marketplace add NJ1099/cmri` 다음 `/plugin install cmri@nj1099-tools`를 실행합니다. Python 3.9 이상과 Git이 필요합니다.
 
 ## 명령
 
@@ -21,14 +23,14 @@ Claude Code 안에서는 `/plugin marketplace add NJ1099/codebase-checkup` 다�
 
 |명령|하는 일|바꾸는 것|
 |---|---|---|
-|`/codebase-checkup:full`|다섯 가지를 모두 점검해 보고서 하나로|없음|
-|`/codebase-checkup:resources`|CPU·RAM·디스크 때문에 막힌 지점|없음|
-|`/codebase-checkup:latency`|무엇을 얼마나 기다렸는지, 10배 빨라질 곳|없음|
-|`/codebase-checkup:failure-evals`|반복된 실패를 평가 세트로 만들고 지침 개선|`evals/` 추가, 지침은 승인 후 수정|
-|`/codebase-checkup:slop`|모든 파일을 읽어 쓰레기 코드와 버그 찾기|없음|
-|`/codebase-checkup:cost`|비용·성능 개선을 하나당 PR 하나로|브랜치와 PR|
+|`/cmri:full`|다섯 가지를 모두 점검해 보고서 하나로|없음|
+|`/cmri:resources`|CPU·RAM·디스크 때문에 막힌 지점|없음|
+|`/cmri:latency`|무엇을 얼마나 기다렸는지, 10배 빨라질 곳|없음|
+|`/cmri:failure-evals`|반복된 실패를 평가 세트로 만들고 지침 개선|`evals/` 추가, 지침은 승인 후 수정|
+|`/cmri:slop`|모든 파일을 읽어 쓰레기 코드와 버그 찾기|없음|
+|`/cmri:cost`|비용·성능 개선을 하나당 PR 하나로|브랜치와 PR|
 
-처음이라면 `latency`부터 써 보세요. 가장 가볍습니다. 결과는 프로젝트의 `.checkup/`에 저장되고 커밋되지 않습니다.
+처음이라면 `latency`부터 써 보세요. 가장 가볍습니다. 결과는 프로젝트의 `.cmri/`에 저장되고 커밋되지 않습니다.
 
 ## 알아둘 점
 

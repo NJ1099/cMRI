@@ -13,12 +13,12 @@ argument-hint: "[경로] [collect|reproduce|improve]"
 ## 1. 모으기 (collect)
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/session_audit.py" --project "${CLAUDE_PROJECT_DIR}" --out .checkup/history --top 100
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/session_audit.py" --project "${CLAUDE_PROJECT_DIR}" --out .cmri/history --top 100
 ```
 
 `failures`는 도구 오류만 잡는다. 오류 없이 틀린 경우도 찾는다. 기록 폴더(`~/.claude/projects`)에서 사용자가 바로잡은 말("아니", "다시", "그게 아니라", "왜 또", "no,", "that's wrong"), 되돌린 편집, 같은 파일의 연속 재수정을 검색하고 앞뒤를 읽는다.
 
-원인별로 묶어 `.checkup/failures.md`에 쓴다: 무엇을 하려 했나, 무엇이 틀렸나, 몇 세션에서 반복됐나, 어디를 고치면 되나(스킬, 도구, 시스템 프롬프트, CLAUDE.md, AGENTS.md). 네트워크 장애처럼 지침으로 고칠 수 없는 것은 따로 둔다.
+원인별로 묶어 `.cmri/failures.md`에 쓴다: 무엇을 하려 했나, 무엇이 틀렸나, 몇 세션에서 반복됐나, 어디를 고치면 되나(스킬, 도구, 시스템 프롬프트, CLAUDE.md, AGENTS.md). 네트워크 장애처럼 지침으로 고칠 수 없는 것은 따로 둔다.
 
 ## 2. 케이스 만들기
 
@@ -54,7 +54,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/session_audit.py" --project "${CLAUDE_PRO
 케이스 수 × 3회만큼 Claude가 실제로 실행된다. 최대 비용(케이스 × 횟수 × `max_usd`)을 알리고 시작한다.
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_evals.py" --cases evals/regressions --out .checkup/evals/baseline.json
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_evals.py" --cases evals/regressions --out .cmri/evals/baseline.json
 ```
 
 - 종료 코드 2는 로그인·한도 같은 실행 오류다. 실패 재현으로 세지 말고 원인을 고친 뒤 다시 돌린다.
@@ -63,9 +63,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_evals.py" --cases evals/regressions -
 
 ## 4. 개선 (improve)
 
-1. 고칠 파일만 `.checkup/harness/`에 같은 구조로 복사하고 그 사본을 고친다. 원본은 아직 건드리지 않는다. `CLAUDE.md`만 고치더라도 프로젝트의 `AGENTS.md`와 `.claude/` 스킬까지 함께 복사해야 같은 조건이 된다.
+1. 고칠 파일만 `.cmri/harness/`에 같은 구조로 복사하고 그 사본을 고친다. 원본은 아직 건드리지 않는다. `CLAUDE.md`만 고치더라도 프로젝트의 `AGENTS.md`와 `.claude/` 스킬까지 함께 복사해야 같은 조건이 된다.
 2. 점수가 가장 낮은 원인부터 가설 하나에 변경 하나.
-3. `--harness .checkup/harness --split train`으로 다시 잰다. 나아지지 않으면 되돌린다. 1회 차이는 우연일 수 있으므로 3회 평균으로 본다.
+3. `--harness .cmri/harness --split train`으로 다시 잰다. 나아지지 않으면 되돌린다. 1회 차이는 우연일 수 있으므로 3회 평균으로 본다.
 4. 케이스의 문구를 지침에 베끼지 않는다. 다른 상황에도 통하는 규칙이나 도구 수정으로 고친다. 지침이 길어지면 효과 없는 문장을 뺀다. 점수를 올리려고 검사를 느슨하게 하지 않는다.
 5. 세 번 연속 나아지지 않거나 train이 모두 1.0이면 멈춘다.
 6. holdout을 한 번 돌린다. 기준보다 떨어졌으면 과적합이므로 적용하지 않는다.

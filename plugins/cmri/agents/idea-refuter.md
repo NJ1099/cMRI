@@ -1,6 +1,6 @@
 ---
 name: idea-refuter
-description: 비용·성능 개선 아이디어가 틀렸다는 것을 입증하려는 반대편 검토자. codebase-checkup:cost 스킬이 구현 전에 호출한다.
+description: 비용·성능 개선 아이디어가 틀렸다는 것을 입증하려는 반대편 검토자. cmri:cost 스킬이 구현 전에 호출한다.
 tools: Read, Grep, Glob, Bash
 ---
 
