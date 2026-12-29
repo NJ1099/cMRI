@@ -3,14 +3,17 @@
 
 읽기 전용이며 네트워크를 쓰지 않는다. 표준 라이브러리만 사용한다.
 """
-import argparse, json, os, re, sys
+import argparse, json, os, re, subprocess, sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 HUMAN = {"AskUserQuestion", "ExitPlanMode"}          # 사람의 답을 기다리는 도구
 DELEGATE = {"Agent", "Task", "TaskOutput", "Workflow"}  # 하위 에이전트 시간과 겹치는 도구
-WRAPPERS = {"sudo", "time", "env", "nohup", "command", "exec"}
+WRAPPERS = {"sudo", "time", "env", "nohup", "command", "exec", "do", "then", "else", "if", "while", "until", "!"}
+# 앞에 붙는 준비 명령. 뒤에 다른 명령이 있으면 시간은 그쪽이 쓴 것으로 본다
+LIGHT = {"cd", "export", "set", "source", "echo", "true", "printf", "mkdir", "cat", "ls", "cp", "mv", "rm", "touch", "pwd", "for", "done", "fi", "test", "[", "function"}
 SECRET = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S), "[REDACTED]"),
     (re.compile(r"\b(sk-[\w-]{12,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}(\.[\w-]*)?)"), "[REDACTED]"),
@@ -52,11 +55,17 @@ def text_of(c):
 
 def family(cmd):
     """'cd x && FOO=1 npm run build' -> 'npm run build'"""
+    cmd = re.sub(r"<<-?\s*(['\"]?)(\w+)\1(.*?)\n.*?(\n\s*\2\b|$)", r"\3", cmd, flags=re.S)  # heredoc 본문은 명령이 아니다
+    cmd = re.sub(r"'[^']*[;&|\n][^']*'|\"[^\"]*[;&|\n][^\"]*\"", "''", cmd)               # 따옴표 안의 구분자도 마찬가지
+    light = None
     for part in re.split(r"&&|\|\||;|\n|\|", cmd):
         w = part.split()
         while w and (w[0] in WRAPPERS or re.match(r"^\w+=", w[0])):
             w.pop(0)
-        if not w or w[0] in {"cd", "export", "set", "source", "echo", "true"} or w[0].startswith("#"):
+        if not w or not re.search(r"\w", w[0]) or re.match(r"[#$]|.*\(\)|\[", w[0]):
+            continue
+        if w[0] in LIGHT:
+            light = light or w[0]
             continue
         name = re.split(r"[\\/]", w[0].strip("\"'()"))[-1]
         keep = [name]
@@ -66,7 +75,7 @@ def family(cmd):
                 break
             keep.append(re.split(r"[\\/]", a)[-1])
         return redact(" ".join(keep))
-    return "(기타 셸)"
+    return light or "(기타 셸)"
 
 
 def signature(s):
@@ -96,15 +105,28 @@ def pct(v, p):
     return v[min(len(v) - 1, int(p * len(v)))] if v else 0.0
 
 
+@lru_cache(maxsize=None)
 def norm(p):
     return os.path.normcase(os.path.realpath(p))
 
 
+def places(project):
+    """작업 트리에서 실행해도 같은 저장소의 다른 작업 트리 기록까지 본다."""
+    try:
+        r = subprocess.run(["git", "-C", project, "worktree", "list", "--porcelain"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        top = subprocess.run(["git", "-C", project, "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
+    except OSError:
+        return {norm(project)}
+    # 저장소의 하위 폴더를 지정했으면 그 폴더만 본다
+    trees = [l[9:] for l in r.stdout.splitlines() if l.startswith("worktree ")] if top and norm(top) == norm(project) else []
+    return {norm(p) for p in [project, *trees]}
+
+
 def read(root, project, since):
-    calls, seen, stat = [], set(), dict(files=0, bad_lines=0, unmatched=0, sessions=set(), first=None, last=None)
-    want = norm(project) if project else None
+    calls, seen, stat = [], set(), dict(files=0, bad_lines=0, unmatched=0, sessions=set(), first=None, last=None, hooks={}, starts=[])
+    want = places(project) if project else None
     for f in sorted(root.rglob("*.jsonl")):
-        pending, used = {}, False
+        pending, used, started = {}, False, "subagents" not in f.parts
         try:
             fh = open(f, encoding="utf-8", errors="replace")
         except OSError:
@@ -118,18 +140,29 @@ def read(root, project, since):
                     continue
                 if not isinstance(r, dict):
                     continue
-                msg = r.get("message")
-                content = msg.get("content") if isinstance(msg, dict) else None
+                msg = r.get("message") if isinstance(r.get("message"), dict) else {}
+                hook = r.get("attachment") if isinstance(r.get("attachment"), dict) else {}
+                hook = hook if str(hook.get("type")).startswith("hook_") and isinstance(hook.get("durationMs"), (int, float)) else None
+                content = msg.get("content")
                 if not isinstance(content, list):
-                    continue
+                    if not hook:
+                        continue
+                    content = []
                 t = when(r.get("timestamp"))
                 if t is None or (since and t < since):
                     continue
                 cwd = r.get("cwd") or ""
                 if want:
                     here = norm(cwd) if cwd else ""
-                    if here != want and not here.startswith(want.rstrip(os.sep) + os.sep):
+                    if not any(here == w or here.startswith(w.rstrip(os.sep) + os.sep) for w in want):
                         continue
+                if hook:
+                    # 이어하기·분기 세션의 사본은 같은 키가 되어 한 번만 남는다
+                    stat["hooks"][(hook.get("toolUseID"), hook.get("hookName"), hook.get("command"), hook["durationMs"])] = hook
+                    continue
+                if not started and r.get("type") == "assistant" and isinstance(msg.get("usage"), dict):
+                    started = True
+                    stat["starts"].append(sum(msg["usage"].get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")))
                 used = True
                 stat["first"] = min(filter(None, [stat["first"], t])); stat["last"] = max(filter(None, [stat["last"], t]))
                 sid = r.get("sessionId") or f.stem
@@ -186,6 +219,9 @@ def analyse(calls, stat, top):
             if k in last and (c["start"] - last[k]).total_seconds() < 1800:
                 again[c["group"]][0] += 1; again[c["group"]][1] += c["sec"]
             last[k] = c["end"]
+    hooks = defaultdict(list)
+    for h in stat["hooks"].values():
+        hooks[(str(h.get("hookEvent")), redact(" ".join(str(h.get("command") or h.get("hookName")).split()))[:120])].append(h["durationMs"] / 1000)
     def ex(cs, n=3):
         return [dict(where=c["where"], cwd=c["cwd"], input=c["input"]) for c in sorted(cs, key=lambda c: c["end"], reverse=True)[:n]]
     return dict(
@@ -193,6 +229,9 @@ def analyse(calls, stat, top):
         files=stat["files"], sessions=len(stat["sessions"]), calls=len(calls), errors=sum(c["error"] for c in calls),
         bad_lines=stat["bad_lines"], unmatched=stat["unmatched"],
         slow=slow[:top],
+        hooks=[dict(event=k[0], command=k[1], runs=len(v), sec=round(sum(v), 1), p50=round(pct(v, .5), 2), max=round(max(v), 1))
+               for k, v in sorted(hooks.items(), key=lambda x: -sum(x[1]))[:top]],
+        subagents=dict(count=len(stat["starts"]), start_tokens_p50=pct(stat["starts"], .5), start_tokens_max=max(stat["starts"], default=0)),
         rerun=[dict(group=g, times=n, sec=round(s, 1)) for g, (n, s) in sorted(again.items(), key=lambda x: -x[1][1])[:top]],
         big_output=[dict(group=g, bytes=b, calls=n) for g, b, n in sorted(((g, sum(c["bytes"] for c in cs), len(cs)) for g, cs in groups.items()), key=lambda x: -x[1])[:top]],
         resource=[dict(kind=k, count=len(cs), examples=ex(cs)) for k, cs in sorted(res.items(), key=lambda x: -len(x[1]))],
@@ -210,6 +249,10 @@ def md(r):
          "## 오래 기다린 곳", "", "실제 대기는 병렬로 겹친 시간을 한 번만 센 값입니다.", "",
          "|대상|종류|횟수|실제 대기(초)|p50|p95|최대|오류|", "|---|---|--:|--:|--:|--:|--:|--:|"]
     o += [f"|{cell(x['group'])}|{x['kind']}|{x['calls']}|{x['wall_sec']}|{x['p50']}|{x['p95']}|{x['max']}|{x['errors']}|" for x in r["slow"]]
+    o += ["", "## 훅이 쓴 시간", "", "훅은 동시에 돌 수 있어 합계가 실제 대기보다 클 수 있습니다.", "", "|시점|명령|실행|합계(초)|p50|최대|", "|---|---|--:|--:|--:|--:|"]
+    o += [f"|{x['event']}|{cell(x['command'])}|{x['runs']}|{x['sec']}|{x['p50']}|{x['max']}|" for x in r["hooks"]]
+    s = r["subagents"]
+    o += ["", "## 하위 에이전트 시작 비용", "", f"{s['count']}개, 첫 응답의 입력 토큰(캐시 포함) 중앙값 {s['start_tokens_p50']:,.0f}, 최대 {s['start_tokens_max']:,}"]
     o += ["", "## 30분 안에 그대로 다시 실행한 명령", "", "|명령|재실행|쓴 시간(초)|", "|---|--:|--:|"] + [f"|{cell(x['group'])}|{x['times']}|{x['sec']}|" for x in r["rerun"]]
     o += ["", "## 출력이 큰 도구", "", "|대상|횟수|합계(KB)|", "|---|--:|--:|"] + [f"|{cell(x['group'])}|{x['calls']}|{x['bytes'] // 1024}|" for x in r["big_output"]]
     o += ["", "## 자원 부족 신호", ""] + ([f"- **{x['kind']}** {x['count']}회: " + ", ".join(f"`{e['where']}`" for e in x["examples"]) for x in r["resource"]] or ["- 실패한 호출에서 찾지 못함"])
@@ -220,7 +263,7 @@ def md(r):
 
 def main():
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
     base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("--root", type=Path, default=base / "projects", help="기록 폴더 (기본: Claude 설정 폴더의 projects)")

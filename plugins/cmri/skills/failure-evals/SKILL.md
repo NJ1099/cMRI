@@ -57,9 +57,12 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/session_audit.py" --project "${CLAUDE_PRO
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_evals.py" --cases evals/regressions --out .cmri/evals/baseline.json
 ```
 
+- 환경에 `ANTHROPIC_API_KEY`가 있으면 구독이 아니라 API 요금으로 청구될 수 있다. 사용자에게 알리고, 구독으로 돌리려면 `--no-api-key`를 붙인다.
+- 실제로 쓰는 모델마다 따로 잰다(`--model`). 같은 지침도 모델에 따라 점수가 다르다.
+
 - 종료 코드 2는 로그인·한도 같은 실행 오류다. 실패 재현으로 세지 말고 원인을 고친 뒤 다시 돌린다.
 - 기준 점수가 1.0이면 재현되지 않은 것이다. 실제 기록과 무엇이 다른지 보고 케이스를 고친다. 이미 해결된 실패라면 회귀 방지용으로 남기고 그렇게 표시한다.
-- 검사 자체가 틀렸을 수 있다. 실패한 답변을 직접 읽는다.
+- 검사 자체가 틀렸을 수 있다. 실패한 답변을 직접 읽는다. 검사를 고쳤으면 기준 점수도 다시 잰다. 다른 채점기의 점수끼리 비교하지 않는다.
 
 ## 4. 개선 (improve)
 
