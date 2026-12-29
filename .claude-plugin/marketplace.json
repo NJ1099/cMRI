@@ -1,0 +1,12 @@
+{
+  "name": "nj1099-tools",
+  "description": "NJ1099의 Claude Code 도구 모음",
+  "owner": { "name": "NJ1099" },
+  "plugins": [
+    {
+      "name": "codebase-checkup",
+      "source": "./plugins/codebase-checkup",
+      "description": "작업 기록과 코드 전체를 점검: 자원 병목, 느린 도구 호출, 반복 실패 평가 세트, SLOP 코드, 비용과 성능"
+    }
+  ]
+}
