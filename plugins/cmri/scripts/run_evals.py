@@ -160,7 +160,7 @@ def main():
     unknown = sum(bool(r.get("cost_unknown")) for v in res.values() for r in v["runs"])
     x.out.parent.mkdir(parents=True, exist_ok=True)
     x.out.write_text(json.dumps(dict(mean=mean, cost_usd=round(cost, 4), cost_unknown_runs=unknown, broken_runs=broken, cases=res), ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"평균 {mean}, 실행 오류 {broken}회, 비용 추정 ${cost:.2f}{f" + 시간 초과 {unknown}회(비용 모름)" if unknown else ""} -> {x.out}")
+    print(f"평균 {mean}, 실행 오류 {broken}회, 비용 추정 ${cost:.2f}, 시간 초과로 비용을 모르는 실행 {unknown}회 -> {x.out}")
     sys.exit(2 if broken else 0)
 
 
