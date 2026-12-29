@@ -4,9 +4,11 @@
 케이스 하나 = <cases>/<이름>/case.json + (선택) files/ 폴더
 case.json의 setup과 command 검사는 이 컴퓨터에서 그대로 실행된다. 믿을 수 있는 케이스만 돌릴 것.
 """
-import argparse, json, re, shutil, subprocess, sys, tempfile, time
+import argparse, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
+# 부모 Claude 세션의 값이 새어 들어가면 평가가 다르게 돈다(CLAUDE_CODE_SIMPLE은 CLAUDE.md를 끈다)
+PARENT = re.compile(r"^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_(SESSION_.*|CHILD_.*|HOST_.*|MESSAGING_.*|ENTRYPOINT|SIMPLE))$")
 HARNESS = ["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/skills", ".claude/agents", ".claude/commands", ".claude/rules"]
 
 
@@ -15,9 +17,26 @@ def copy(src, dst):
     shutil.copytree(src, dst, dirs_exist_ok=True) if src.is_dir() else shutil.copy2(src, dst)
 
 
+def proc(cmd, cwd, timeout, **k):
+    """시간이 넘으면 자식이 띄운 프로세스까지 끈다. 부모만 끄면 손자가 출력을 붙잡아 끝없이 기다린다."""
+    text = k.pop("input", None)
+    p = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                         errors="replace", start_new_session=os.name != "nt", **k)
+    try:
+        out, err = p.communicate(text, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
 def sh(cmd, cwd, timeout=120):
     try:
-        return subprocess.run(cmd, cwd=cwd, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout).returncode == 0
+        return proc(cmd, cwd, timeout, shell=True).returncode == 0
     except subprocess.TimeoutExpired:
         return False
 
@@ -54,12 +73,13 @@ def run(case, harness, x):
         if d.get("setup") and not sh(d["setup"], ws):
             return dict(error="setup 실패", passed=False, checks=[], cost=0, sec=0)
         cmd = [x.claude, "-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "project",
+               "--strict-mcp-config", "--no-session-persistence",  # 내 MCP 서버를 띄우지 않고, 다음 점검의 작업 기록에 섞이지 않게
                "--max-turns", str(d.get("max_turns", 15)), "--max-budget-usd", str(d.get("max_usd", 1))]
         if x.model:
             cmd += ["--model", x.model]
         cmd += ["--allowedTools", ",".join(d.get("allowed_tools", ["Read", "Glob", "Grep", "Skill"]))]
         try:
-            p = subprocess.run(cmd, cwd=ws, input=d["prompt"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=d.get("timeout_sec", 600))
+            p = proc(cmd, ws, d.get("timeout_sec", 600), input=d["prompt"], env=x.env)
         except subprocess.TimeoutExpired:
             return dict(error="시간 초과", passed=False, checks=[], cost=0, sec=round(time.time() - t0, 1))
         tools, result = [], None
@@ -86,7 +106,7 @@ def run(case, harness, x):
 
 def main():
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("--cases", type=Path, default=Path("evals/regressions"))
     a.add_argument("--harness", type=Path, default=Path("."), help="CLAUDE.md, AGENTS.md, .claude가 있는 폴더. 고친 사본을 지정할 수 있다")
@@ -95,8 +115,12 @@ def main():
     a.add_argument("--runs", type=int, default=3)
     a.add_argument("--model")
     a.add_argument("--claude", default=shutil.which("claude") or "claude")
+    a.add_argument("--no-api-key", action="store_true", help="ANTHROPIC_API_KEY를 넘기지 않는다. 구독 로그인으로만 돌린다")
     a.add_argument("--out", type=Path, required=True, help="결과 JSON 파일")
     x = a.parse_args()
+    x.env = {k: v for k, v in os.environ.items() if not PARENT.match(k) and not (x.no_api_key and k == "ANTHROPIC_API_KEY")}
+    if x.env.get("ANTHROPIC_API_KEY"):
+        print("알림: ANTHROPIC_API_KEY가 있어 구독이 아니라 API 요금으로 청구될 수 있습니다. 구독으로 돌리려면 --no-api-key를 붙이세요.", flush=True)
     cases = []
     for c in sorted(p.parent for p in x.cases.glob("*/case.json")):
         d = json.loads((c / "case.json").read_text(encoding="utf-8"))

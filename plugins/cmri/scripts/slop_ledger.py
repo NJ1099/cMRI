@@ -41,18 +41,26 @@ def files(root):
     return take, left
 
 
-def plan(root, out, size):
+def commit(root):
+    try:
+        return subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or None
+    except OSError:
+        return None
+
+
+def plan(root, out, size, kb):
     take, left = files(root)
     if not take:
         sys.exit("점검할 소스 파일이 없습니다.")
-    batches, cur, n = [], [], 0
+    batches, cur, n, w = [], [], 0, 0
     for f, l in take:  # 이름순이라 같은 폴더의 파일이 같은 묶음에 모인다
-        if cur and n + l > size:
-            batches.append(cur); cur, n = [], 0
-        cur.append(dict(file=f, lines=l)); n += l
+        b = (root / f).stat().st_size  # 한 줄이 긴 코드는 줄 수가 적어도 한 에이전트가 읽기에 너무 크다
+        if cur and (n + l > size or w + b > kb * 1024):
+            batches.append(cur); cur, n, w = [], 0, 0
+        cur.append(dict(file=f, lines=l)); n += l; w += b
     batches.append(cur)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "plan.json").write_text(json.dumps(dict(root=str(root), batches=batches, excluded=[dict(file=f, reason=r) for f, r in left]), ensure_ascii=False, indent=1), encoding="utf-8")
+    (out / "plan.json").write_text(json.dumps(dict(root=str(root), commit=commit(root), batches=batches, excluded=[dict(file=f, reason=r) for f, r in left]), ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"파일 {len(take)}개, {sum(l for _, l in take)}줄, 묶음 {len(batches)}개, 제외 {len(left)}개 -> {out / 'plan.json'}")
 
 
@@ -103,11 +111,12 @@ def merge(out):
 
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("cmd", choices=["plan", "merge"])
     a.add_argument("--root", type=Path, default=Path("."))
     a.add_argument("--out", type=Path, default=Path(".cmri/slop"))
     a.add_argument("--batch-lines", type=int, default=2500)
+    a.add_argument("--batch-kb", type=int, default=150)
     x = a.parse_args()
-    plan(x.root.resolve(), x.out, x.batch_lines) if x.cmd == "plan" else merge(x.out)
+    plan(x.root.resolve(), x.out, x.batch_lines, x.batch_kb) if x.cmd == "plan" else merge(x.out)

@@ -1,4 +1,4 @@
-import json, os, stat, subprocess, sys, tempfile, unittest
+import json, os, stat, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 S = Path(__file__).parents[1] / "plugins/cmri/scripts"
@@ -50,6 +50,32 @@ class SessionAudit(Tmp):
         self.log("a.jsonl", self.call("1", 0, 1, "ls", cwd=self.d / "app/sub") + self.call("2", 2, 3, "ls", cwd=self.d / "app2"))
         self.assertEqual(self.report("--project", str(self.d / "app"))["calls"], 1)
 
+    def test_worktree_sees_the_whole_repository(self):
+        app, wt = self.d / "app", self.d / "wt"
+        g = lambda *a: subprocess.run(["git", "-C", str(app), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        app.mkdir(); (app / "sub").mkdir(); g("init", "-q"); g("commit", "-q", "--allow-empty", "-m", "x"); g("worktree", "add", "-q", str(wt))
+        self.log("a.jsonl", self.call("1", 0, 1, "ls", cwd=app) + self.call("2", 2, 3, "ls", cwd=wt))
+        self.assertEqual(self.report("--project", str(wt))["calls"], 2)
+        r = py("session_audit.py", "--root", self.d / "projects", "--project", app / "sub")
+        self.assertIn("기록이 없습니다", r.stderr)
+
+    def test_command_names_skip_setup_and_heredocs(self):
+        cmds = ["mkdir -p a && npm run build", "cat > a.txt <<'E'\nrm -rf x; git push\nE\nnode a.js", "for i in 1 2; do sleep 5; done", "cat a.txt", "echo 'a; b' && git status"]
+        self.log("a.jsonl", sum((self.call(str(n), n, n + 1, c) for n, c in enumerate(cmds)), []))
+        self.assertEqual({x["group"][6:] for x in self.report()["slow"]}, {"npm run build", "node a.js", "sleep 5", "cat", "git status"})
+
+    def test_hook_time_counted_once_and_subagent_start_tokens(self):
+        h = dict(type="attachment", cwd=str(self.d / "app"), sessionId="s1", timestamp="2026-01-01T00:00:01Z",
+                 attachment=dict(type="hook_success", hookEvent="PreToolUse", hookName="PreToolUse:Bash", command="lint.sh --token=abc123secret", durationMs=1500, toolUseID="1"))
+        rows = self.call("1", 0, 1, "ls") + [h]
+        self.log("a.jsonl", rows); self.log("fork.jsonl", rows)
+        sub = self.call("2", 2, 3, "ls") + self.call("3", 4, 5, "ls")
+        sub[0]["message"]["usage"] = dict(input_tokens=10, cache_read_input_tokens=90); sub[2]["message"]["usage"] = dict(input_tokens=999)
+        (self.d / "projects/p/subagents").mkdir(); self.log("subagents/x.jsonl", sub)
+        r = self.report()
+        self.assertEqual([(x["runs"], x["sec"]) for x in r["hooks"]], [(1, 1.5)]); self.assertNotIn("abc123", json.dumps(r))
+        self.assertEqual((r["subagents"]["count"], r["subagents"]["start_tokens_p50"]), (1, 100))
+
 
 class Ledger(Tmp):
     def setUp(self):
@@ -71,6 +97,12 @@ class Ledger(Tmp):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr); s = json.loads(r.stdout)
         self.assertEqual((s["removable_lines"], s["kept"], s["excluded"]), (8, 1, 1))
 
+    def test_batches_are_capped_by_bytes_too(self):
+        (self.r / "c.py").write_text("v = '" + "x" * 900 + "'\n"); (self.r / "d.py").write_text("v = '" + "x" * 900 + "'\n")
+        self.assertEqual(py("slop_ledger.py", "plan", "--root", self.r, "--out", self.o, "--batch-kb", 1).returncode, 0)
+        b = json.loads((self.o / "plan.json").read_text(encoding="utf-8"))["batches"]
+        self.assertEqual([[x["file"] for x in y] for y in b], [["a.py", "b.py", "c.py"], ["d.py"]])
+
     def test_gaps_fail(self):
         ok = [("a.py", 10), ("b.py", 6)]; one = dict(id="1", type="legacy", file="a.py", start=1, end=2)
         self.assertEqual(self.put(ok[:1], [], []).returncode, 1)
@@ -79,21 +111,24 @@ class Ledger(Tmp):
         self.assertEqual(self.put(ok, [dict(one, end=11)], [dict(id="1", verdict="remove")]).returncode, 1)
 
 
-@unittest.skipIf(os.name == "nt", "가짜 claude가 셸 스크립트라 Windows에서는 건너뜀")
 class Evals(Tmp):
-    def go(self, body, checks):
+    def go(self, body, checks, *a, **case):
         c = self.d / "cases/one"; (c / "files").mkdir(parents=True); (c / "files/in.txt").write_text("hi")
-        (c / "case.json").write_text(json.dumps(dict(prompt="p", checks=checks)))
+        (c / "case.json").write_text(json.dumps(dict(case, prompt="p", checks=checks)))
         (self.d / "h").mkdir(); (self.d / "h/CLAUDE.md").write_text("rules")
-        f = self.d / "claude"; f.write_text("#!/bin/sh\ncat >/dev/null\n" + body); f.chmod(f.stat().st_mode | stat.S_IXUSR)
-        r = py("run_evals.py", "--cases", self.d / "cases", "--harness", self.d / "h", "--claude", f, "--runs", 2, "--out", self.d / "r.json")
+        (self.d / "fake.py").write_text("import json, os, shutil, subprocess, sys, time\nsys.stdin.read()\n" + body)
+        f = self.d / ("claude.cmd" if os.name == "nt" else "claude")
+        f.write_text(f'@"{sys.executable}" "{self.d / "fake.py"}" %*\n' if os.name == "nt" else f'#!/bin/sh\nexec "{sys.executable}" "{self.d / "fake.py"}" "$@"\n')
+        f.chmod(f.stat().st_mode | stat.S_IXUSR)
+        env = dict(os.environ, ANTHROPIC_API_KEY="k", CLAUDE_CODE_SIMPLE="1")
+        r = py("run_evals.py", "--cases", self.d / "cases", "--harness", self.d / "h", "--claude", f, "--runs", 2, "--out", self.d / "r.json", *a, env=env)
         return r.returncode, json.loads((self.d / "r.json").read_text(encoding="utf-8"))
 
-    RESULT = """echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}'
-echo '{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":0.1}'\n"""
+    RESULT = """print(json.dumps(dict(type="assistant", message=dict(content=[dict(type="tool_use", name="Bash", input=dict(command="ls"))]))))
+print(json.dumps(dict(type="result", subtype="success", is_error=False, result="done", total_cost_usd=0.1)))\n"""
 
     def test_pass_and_harness_copied(self):
-        code, r = self.go("cp CLAUDE.md out.txt\n" + self.RESULT, [dict(type="file_matches", path="out.txt", pattern="rules"), dict(type="command", run="test -f in.txt"),
+        code, r = self.go("shutil.copy('CLAUDE.md', 'out.txt')\n" + self.RESULT, [dict(type="file_matches", path="out.txt", pattern="rules"), dict(type="command", run=f'"{sys.executable}" -c "open(\'in.txt\')"'),
                           dict(type="tool_used", tool="Bash", input="ls"), dict(type="reply_matches", pattern="fail", **{"not": True})])
         self.assertEqual((code, r["mean"], r["cost_usd"]), (0, 1, 0.2))
 
@@ -101,8 +136,26 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done","tot
         self.assertEqual(self.go(self.RESULT, [dict(type="file_exists", path="nope")])[1]["mean"], 0)
 
     def test_login_error_is_not_a_reproduced_failure(self):
-        code, r = self.go("echo 'not signed in' >&2; exit 1\n", [dict(type="file_exists", path="nope")])
+        code, r = self.go("sys.exit('not signed in')\n", [dict(type="file_exists", path="nope")])
         self.assertEqual((code, r["mean"], r["broken_runs"]), (2, None, 2))
+
+    def test_flags_and_environment(self):
+        body = "open('seen.txt', 'w').write(' '.join(sys.argv) + ' key=' + str('ANTHROPIC_API_KEY' in os.environ) + ' simple=' + str('CLAUDE_CODE_SIMPLE' in os.environ))\n" + self.RESULT
+        m = lambda p: dict(type="file_matches", path="seen.txt", pattern=p)
+        code, r = self.go(body, [m("--strict-mcp-config"), m("--no-session-persistence"), m("key=False"), m("simple=False")], "--no-api-key")
+        self.assertEqual((code, r["mean"]), (0, 1), r)
+
+    def test_timeout_kills_grandchildren(self):
+        t = time.time()
+        code, r = self.go("subprocess.run([sys.executable, '-c', 'import time; time.sleep(30)'])\n", [dict(type="file_exists", path="x")], timeout_sec=2)
+        self.assertLess(time.time() - t, 20); self.assertEqual((r["mean"], r["cases"]["one"]["runs"][0]["error"]), (0, "시간 초과"))
+
+
+class Docs(unittest.TestCase):
+    def test_plugin_readme_matches_root(self):
+        root = Path(__file__).parents[1]
+        for n in ("README.md", "README.ko.md"):
+            self.assertEqual((root / n).read_text(encoding="utf-8"), (root / "plugins/cmri" / n).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

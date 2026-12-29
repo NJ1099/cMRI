@@ -12,7 +12,7 @@ argument-hint: "[경로]"
 
 1. **목록**: `${CLAUDE_PLUGIN_ROOT}/references/slop-types.md`를 읽고, 웹에서 실제 사례를 찾아 보강해 `.cmri/slop/types.md`에 출처와 함께 저장한다. 이 프로젝트의 언어와 프레임워크에서 나오는 모양을 우선한다.
 
-2. **배정**: 이전 실행의 `.cmri/slop/read`와 `verdict`가 남아 있으면 날짜를 붙여 옮긴다.
+2. **배정**: `plan.json`이 이미 있고 `commit`이 지금 `git rev-parse HEAD`와 같으며 소스에 커밋 안 한 변경이 없으면 끊긴 점검이다. 다시 배정하지 말고 6단계의 `merge`를 돌려 빠졌다고 나온 것만 이어서 맡긴다. 커밋이 다르면 `.cmri/slop/read`와 `verdict`에 날짜를 붙여 옮기고 새로 배정한다.
 
    ```bash
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/slop_ledger.py" plan --root . --out .cmri/slop
@@ -20,7 +20,7 @@ argument-hint: "[경로]"
 
    `plan.json`의 제외 목록을 훑어 직접 쓴 코드가 빠졌으면 별도 묶음으로 `batches`에 추가한다.
 
-3. **읽기**: 묶음마다 `cmri:slop-reader` 에이전트를 하나씩 띄운다. 한 번에 5개 안팎으로 돌리고, 끝나는 대로 다음 묶음을 준다. 각자에게 묶음 번호, 파일 목록과 줄 수, `types.md` 경로, 결과 경로 `.cmri/slop/read/<묶음 번호>.json`을 준다.
+3. **읽기**: 묶음마다 `cmri:slop-reader` 에이전트를 하나씩 띄운다. 한 번에 3~5개씩 돌리고, 끝나는 대로 다음 묶음을 준다. 각자에게 묶음 번호, 파일 목록과 줄 수, `types.md` 경로, 결과 경로 `.cmri/slop/read/<묶음 번호>.json`을 준다.
 
 4. **중복 찾기**: 묶음을 넘는 중복은 읽는 에이전트가 볼 수 없다. 전체 발견과 함수 이름을 모아 여러 묶음에 걸친 같은 로직을 직접 찾고, `.cmri/slop/read/cross.json`에 같은 형식으로 `findings`만 추가한다.
 
